@@ -66,12 +66,25 @@ struct Image {
     bool pollMethod(BYTE *method) const {
         auto *p=body(method);
         if (!code.has(p,0x1000)) return false;
-        // Both methods initialize a 0x130-byte caller buffer with rep movsd
-        // and write the pose validity byte at +0x12c.
-        constexpr BYTE count[]{0xb9,0x4c,0,0,0}, copy[]{0xf3,0xa5}, valid[]{0x88,0x86,0x2c,1,0,0};
+        // Both backends initialize the 0x130-byte output frame, then copy
+        // the head-pose validity byte (+0x1c) into frame.valid (+0x12c).
+        constexpr BYTE count[]{0xb9,0x4c,0,0,0}, copy[]{0xf3,0xa5};
         auto *n=Span{p,0x300}.unique(count,sizeof(count));
-        return n && Span{n,128}.unique(copy,sizeof(copy)) &&
-               std::search(p,p+0x1000,valid,valid+sizeof(valid))!=p+0x1000;
+        auto *frameCopy=n ? Span{n,128}.unique(copy,sizeof(copy)) : nullptr;
+        if (!frameCopy) return false;
+        constexpr BYTE inlineValid[]{0x8a,0x46,0x1c,0x88,0x86,0x2c,1,0,0};
+        if (Span{p,0x1000}.unique(inlineValid,sizeof(inlineValid))) return true;
+
+        // OpenXR can delegate pose collection to a helper immediately before
+        // returning success. Follow that call and verify the copy in the helper.
+        constexpr BYTE successJump[]{0xb0,1,0xe9};
+        auto *success=Span{frameCopy+5,0x400}.unique(successJump,sizeof(successJump));
+        if (!success || success[-5]!=0xe8) return false;
+        auto *exit=relative(success+2);
+        if (!Span{p,static_cast<size_t>(success-p)}.has(exit,1)) return false;
+        auto *helper=body(relative(success-5));
+        constexpr BYTE helperValid[]{0x8a,0x41,0x1c,0x88,0x81,0x2c,1,0,0};
+        return code.has(helper,0x1000) && Span{helper,0x1000}.unique(helperValid,sizeof(helperValid));
     }
     // If a mod already owns the live slot, verify the original method from
     // the loaded module's backing file and leave the live chain intact.

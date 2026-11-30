@@ -98,6 +98,18 @@ int wmain(int argc,wchar_t **argv) {
     assert(!image.pollSlot(".?AVOpenXRBackend@nvvr@@") && image.pollSlot(".?AVOpenVRBackend@nvvr@@")==vr);
     count[1]=0x4c;
     assert(VirtualProtect(count+1,1,old,&unused));
+    // In the split OpenXR poll, a valid outer buffer copy alone must not
+    // qualify a helper that reads the wrong byte from the head pose.
+    constexpr BYTE delegatedCopy[]{0x8a,0x41,0x1c,0x88,0x81,0x2c,1,0,0};
+    if (auto *helper=image.code.unique(delegatedCopy,sizeof(delegatedCopy))) {
+        assert(VirtualProtect(helper+2,1,PAGE_EXECUTE_READWRITE,&old));
+        helper[2]=0x1d;
+        assert(!image.pollSlot(".?AVOpenXRBackend@nvvr@@") && image.pollSlot(".?AVOpenVRBackend@nvvr@@")==vr);
+        helper[2]=0x1c;
+        assert(VirtualProtect(helper+2,1,old,&unused));
+        assert(image.pollSlot(".?AVOpenXRBackend@nvvr@@")==xr);
+        std::puts("PASS delegated frame validity check");
+    }
     auto *command=image.ro.unique("xrEndFrame",sizeof("xrEndFrame"));
     assert(command && VirtualProtect(command,1,PAGE_READWRITE,&old));
     command[0]='?';
